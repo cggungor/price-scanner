@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Universal Barcode & Price Lookup</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --accent: #38bdf8;
+      --success: #22c55e;
+      --danger: #ef4444;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      margin: 0; padding: 16px; background: var(--bg); color: var(--text);
+      display: flex; flex-direction: column; align-items: center; min-height: 100vh;
+    }
+    .container { width: 100%; max-width: 480px; }
+    header { text-align: center; margin-bottom: 16px; }
+    header h1 { font-size: 1.4rem; margin: 0 0 4px; }
+    .status-pill {
+      display: inline-block; font-size: 0.78rem; padding: 4px 10px;
+      border-radius: 999px; background: #334155; color: var(--accent);
+    }
+    #reader {
+      width: 100%; border-radius: 16px; overflow: hidden;
+      background: #000; border: 2px solid #334155; margin-bottom: 14px;
+    }
+    .manual-bar { display: flex; gap: 8px; margin-bottom: 16px; }
+    .manual-bar input {
+      flex: 1; padding: 12px; border-radius: 10px; border: 1px solid #334155;
+      background: var(--card); color: var(--text); font-size: 1rem;
+    }
+    .manual-bar button {
+      padding: 12px 18px; border-radius: 10px; border: none;
+      background: var(--accent); color: #0f172a; font-weight: 700; cursor: pointer;
+    }
+    .result-card {
+      background: var(--card); border-radius: 16px; padding: 20px;
+      border: 1px solid #334155; box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+      display: none; animation: fadeIn 0.2s ease-in-out;
+    }
+    .result-card.active { display: block; }
+    .price-tag {
+      font-size: 2.2rem; font-weight: 800; color: var(--success); margin: 8px 0 14px;
+    }
+    .product-title { font-size: 1.25rem; font-weight: 700; margin: 0; }
+    .upc-badge { font-size: 0.8rem; color: var(--muted); font-family: monospace; }
+    .fields-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+      margin-top: 14px; padding-top: 14px; border-top: 1px solid #334155;
+    }
+    .field-box { background: #0f172a; padding: 10px; border-radius: 10px; }
+    .field-label { font-size: 0.72rem; text-transform: uppercase; color: var(--muted); }
+    .field-val { font-size: 0.95rem; font-weight: 600; margin-top: 2px; word-break: break-word; }
+    .not-found { color: var(--danger); font-weight: 600; text-align: center; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Product Price Scanner</h1>
+      <div id="dbStatus" class="status-pill">Loading price sheet...</div>
+    </header>
+
+    <div id="reader"></div>
+
+    <div class="manual-bar">
+      <input type="text" id="manualUpc" placeholder="Or type/paste UPC manually..." inputmode="numeric" />
+      <button onclick="lookupCode(document.getElementById('manualUpc').value)">Search</button>
+    </div>
+
+    <div id="resultCard" class="result-card"></div>
+  </div>
+
+  <script>
+    // ==========================================
+    // PASTE YOUR PUBLISHED GOOGLE SHEET CSV LINK BELOW:
+    const SHEET_CSV_URL = "YOUR_PUBLISHED_GOOGLE_SHEET_CSV_URL_HERE";
+    // ==========================================
+
+    let productMap = new Map();
+    let lastScanned = "";
+    let lastScanTime = 0;
+
+    // Normalize UPC/EAN codes (handles leading zeros & 12-digit UPC-A vs 13-digit EAN-13)
+    function normalizeCode(raw) {
+      const digits = String(raw || "").trim().replace(/\s+/g, "");
+      if (!/^\d+$/.test(digits)) return [digits.toUpperCase()];
+      const variants = new Set([digits]);
+      variants.add(digits.replace(/^0+/, "")); // Stripped leading zeros
+      if (digits.length === 12) variants.add("0" + digits); // UPC-A as EAN-13
+      if (digits.length === 13 && digits.startsWith("0")) variants.add(digits.slice(1)); // EAN-13 as UPC-A
+      if (digits.length < 12) variants.add(digits.padStart(12, "0")); // Restore stripped leading zero
+      return Array.from(variants);
+    }
+
+    // Load Google Sheet CSV
+    function loadSheetData() {
+      Papa.parse(SHEET_CSV_URL, {
+        download: true,
+        header: true,
+        skipEmptyLines: true,
+        complete: function(results) {
+          productMap.clear();
+          results.data.forEach(row => {
+            // Find whichever column represents UPC/Barcode
+            const upcKey = Object.keys(row).find(k => /upc|barcode|code|sku/i.test(k)) || Object.keys(row)[0];
+            const rawCode = row[upcKey];
+            if (rawCode) {
+              normalizeCode(rawCode).forEach(variant => productMap.set(variant, row));
+            }
+          });
+          document.getElementById("dbStatus").textContent = `Connected • ${results.data.length} items loaded`;
+        },
+        error: function() {
+          document.getElementById("dbStatus").textContent = "Error loading Google Sheet CSV";
+          document.getElementById("dbStatus").style.color = "#ef4444";
+        }
+      });
+    }
+
+    // Play subtle confirmation beep
+    function beep() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        osc.type = "sine"; osc.frequency.value = 880;
+        osc.connect(ctx.destination); osc.start();
+        setTimeout(() => osc.stop(), 90);
+      } catch (e) {}
+    }
+
+    // Lookup and render product fields
+    function lookupCode(code) {
+      const clean = String(code || "").trim();
+      if (!clean) return;
+      const card = document.getElementById("resultCard");
+      card.classList.add("active");
+
+      let match = null;
+      for (const variant of normalizeCode(clean)) {
+        if (productMap.has(variant)) { match = productMap.get(variant); break; }
+      }
+
+      if (!match) {
+        card.innerHTML = `<div class="not-found">No match found for barcode:<br><span class="upc-badge">${clean}</span></div>`;
+        return;
+      }
+
+      const keys = Object.keys(match);
+      const nameKey = keys.find(k => /name|title|product|item|desc/i.test(k)) || keys[1] || keys[0];
+      const priceKey = keys.find(k => /price|cost|amount|rate/i.test(k));
+      const upcKey = keys.find(k => /upc|barcode|code|sku/i.test(k)) || keys[0];
+
+      const priceDisplay = priceKey && match[priceKey]
+        ? (String(match[priceKey]).startsWith("$") ? match[priceKey] : `$${match[priceKey]}`)
+        : "No Price Listed";
+
+      let extraFieldsHtml = "";
+      keys.forEach(k => {
+        if (k !== nameKey && k !== priceKey && k !== upcKey && match[k]) {
+          extraFieldsHtml += `
+            <div class="field-box">
+              <div class="field-label">${k}</div>
+              <div class="field-val">${match[k]}</div>
+            </div>`;
+        }
+      });
+
+      card.innerHTML = `
+        <div class="upc-badge">BARCODE: ${match[upcKey] || clean}</div>
+        <h2 class="product-title">${match[nameKey] || "Unnamed Item"}</h2>
+        <div class="price-tag">${priceDisplay}</div>
+        ${extraFieldsHtml ? `<div class="fields-grid">${extraFieldsHtml}</div>` : ""}
+      `;
+    }
+
+    // Start Camera Scanner supporting all standard 1D/2D barcode formats
+    function startScanner() {
+      const formats = [
+        Html5QrcodeSupportedFormats.UPC_A,
+        Html5QrcodeSupportedFormats.UPC_E,
+        Html5QrcodeSupportedFormats.EAN_13,
+        Html5QrcodeSupportedFormats.EAN_8,
+        Html5QrcodeSupportedFormats.CODE_128,
+        Html5QrcodeSupportedFormats.CODE_39,
+        Html5QrcodeSupportedFormats.ITF,
+        Html5QrcodeSupportedFormats.QR_CODE
+      ];
+
+      const html5QrCode = new Html5Qrcode("reader", { formatsToSupport: formats, verbose: false });
+      html5QrCode.start(
+        { facingMode: "environment" },
+        {
+          fps: 15,
+          qrbox: { width: 280, height: 140 }, // Wide rectangular viewfinder ideal for 1D UPC barcodes
+          experimentalFeatures: { useBarCodeDetectorIfSupported: true } // Uses native OS hardware decoder when available
+        },
+        (decodedText) => {
+          const now = Date.now();
+          if (decodedText === lastScanned && now - lastScanTime < 2000) return;
+          lastScanned = decodedText;
+          lastScanTime = now;
+          beep();
+          document.getElementById("manualUpc").value = decodedText;
+          lookupCode(decodedText);
+        }
+      ).catch(err => {
+        document.getElementById("reader").innerHTML =
+          `<p style="padding:20px;text-align:center;color:#94a3b8;">Camera permission required (or open via HTTPS link). You can still type barcodes below.</p>`;
+      });
+    }
+
+    loadSheetData();
+    startScanner();
+  </script>
+</body>
+</html>
