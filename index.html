@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Universal Barcode & Price Lookup</title>
+  <title>Universal Multi-Item Barcode Scanner</title>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <style>
@@ -22,45 +22,68 @@
       display: flex; flex-direction: column; align-items: center; min-height: 100vh;
     }
     .container { width: 100%; max-width: 480px; }
-    header { text-align: center; margin-bottom: 16px; }
-    header h1 { font-size: 1.4rem; margin: 0 0 4px; }
+    header { text-align: center; margin-bottom: 14px; }
+    header h1 { font-size: 1.35rem; margin: 0 0 4px; }
     .status-pill {
       display: inline-block; font-size: 0.78rem; padding: 4px 10px;
       border-radius: 999px; background: #334155; color: var(--accent);
     }
     #reader {
       width: 100%; border-radius: 16px; overflow: hidden;
-      background: #000; border: 2px solid #334155; margin-bottom: 14px;
+      background: #000; border: 2px solid #334155; margin-bottom: 12px;
     }
-    .manual-bar { display: flex; gap: 8px; margin-bottom: 16px; }
+    .manual-bar { display: flex; gap: 8px; margin-bottom: 14px; }
     .manual-bar input {
-      flex: 1; padding: 12px; border-radius: 10px; border: 1px solid #334155;
+      flex: 1; padding: 11px; border-radius: 10px; border: 1px solid #334155;
       background: var(--card); color: var(--text); font-size: 1rem;
     }
     .manual-bar button {
-      padding: 12px 18px; border-radius: 10px; border: none;
+      padding: 11px 16px; border-radius: 10px; border: none;
       background: var(--accent); color: #0f172a; font-weight: 700; cursor: pointer;
     }
     .result-card {
-      background: var(--card); border-radius: 16px; padding: 20px;
+      background: var(--card); border-radius: 16px; padding: 18px;
       border: 1px solid #334155; box-shadow: 0 10px 25px rgba(0,0,0,0.3);
-      display: none; animation: fadeIn 0.2s ease-in-out;
+      display: none; margin-bottom: 16px;
     }
     .result-card.active { display: block; }
-    .price-tag {
-      font-size: 2.2rem; font-weight: 800; color: var(--success); margin: 8px 0 14px;
-    }
-    .product-title { font-size: 1.25rem; font-weight: 700; margin: 0; }
-    .upc-badge { font-size: 0.8rem; color: var(--muted); font-family: monospace; }
+    .price-tag { font-size: 2rem; font-weight: 800; color: var(--success); margin: 6px 0 12px; }
+    .product-title { font-size: 1.2rem; font-weight: 700; margin: 0; }
+    .upc-badge { font-size: 0.78rem; color: var(--muted); font-family: monospace; }
     .fields-grid {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
-      margin-top: 14px; padding-top: 14px; border-top: 1px solid #334155;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+      margin-top: 12px; padding-top: 12px; border-top: 1px solid #334155;
     }
-    .field-box { background: #0f172a; padding: 10px; border-radius: 10px; }
-    .field-label { font-size: 0.72rem; text-transform: uppercase; color: var(--muted); }
-    .field-val { font-size: 0.95rem; font-weight: 600; margin-top: 2px; word-break: break-word; }
+    .field-box { background: #0f172a; padding: 8px 10px; border-radius: 8px; }
+    .field-label { font-size: 0.7rem; text-transform: uppercase; color: var(--muted); }
+    .field-val { font-size: 0.9rem; font-weight: 600; margin-top: 2px; word-break: break-word; }
     .not-found { color: var(--danger); font-weight: 600; text-align: center; }
-    @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* Running History / Cart Section */
+    .history-panel {
+      background: var(--card); border-radius: 16px; padding: 16px;
+      border: 1px solid #334155; display: none;
+    }
+    .history-panel.active { display: block; }
+    .history-header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding-bottom: 10px; border-bottom: 1px solid #334155; margin-bottom: 10px;
+    }
+    .total-badge { font-size: 1.1rem; font-weight: 800; color: var(--success); }
+    .clear-btn {
+      background: #334155; color: var(--text); border: none; padding: 6px 12px;
+      border-radius: 8px; font-size: 0.8rem; cursor: pointer;
+    }
+    .history-list { list-style: none; padding: 0; margin: 0; max-height: 240px; overflow-y: auto; }
+    .history-item {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 8px 0; border-bottom: 1px solid #0f172a; font-size: 0.92rem;
+    }
+    .history-item:last-child { border-bottom: none; }
+    .qty-pill {
+      background: var(--accent); color: #0f172a; font-weight: 700;
+      font-size: 0.75rem; padding: 2px 7px; border-radius: 999px; margin-right: 6px;
+    }
   </style>
 </head>
 <body>
@@ -78,6 +101,17 @@
     </div>
 
     <div id="resultCard" class="result-card"></div>
+
+    <div id="historyPanel" class="history-panel">
+      <div class="history-header">
+        <div>
+          <div style="font-size:0.75rem;color:var(--muted);">SCANNED BATCH TOTAL</div>
+          <div id="runningTotal" class="total-badge">$0.00 (0 items)</div>
+        </div>
+        <button class="clear-btn" onclick="clearHistory()">Clear List</button>
+      </div>
+      <ul id="historyList" class="history-list"></ul>
+    </div>
   </div>
 
   <script>
@@ -87,22 +121,21 @@
     // ==========================================
 
     let productMap = new Map();
+    let scanHistory = new Map(); // Stores { name, unitPrice, qty, code }
     let lastScanned = "";
     let lastScanTime = 0;
 
-    // Normalize UPC/EAN codes (handles leading zeros & 12-digit UPC-A vs 13-digit EAN-13)
     function normalizeCode(raw) {
       const digits = String(raw || "").trim().replace(/\s+/g, "");
       if (!/^\d+$/.test(digits)) return [digits.toUpperCase()];
       const variants = new Set([digits]);
-      variants.add(digits.replace(/^0+/, "")); // Stripped leading zeros
-      if (digits.length === 12) variants.add("0" + digits); // UPC-A as EAN-13
-      if (digits.length === 13 && digits.startsWith("0")) variants.add(digits.slice(1)); // EAN-13 as UPC-A
-      if (digits.length < 12) variants.add(digits.padStart(12, "0")); // Restore stripped leading zero
+      variants.add(digits.replace(/^0+/, ""));
+      if (digits.length === 12) variants.add("0" + digits);
+      if (digits.length === 13 && digits.startsWith("0")) variants.add(digits.slice(1));
+      if (digits.length < 12) variants.add(digits.padStart(12, "0"));
       return Array.from(variants);
     }
 
-    // Load Google Sheet CSV
     function loadSheetData() {
       Papa.parse(SHEET_CSV_URL, {
         download: true,
@@ -111,7 +144,6 @@
         complete: function(results) {
           productMap.clear();
           results.data.forEach(row => {
-            // Find whichever column represents UPC/Barcode
             const upcKey = Object.keys(row).find(k => /upc|barcode|code|sku/i.test(k)) || Object.keys(row)[0];
             const rawCode = row[upcKey];
             if (rawCode) {
@@ -127,7 +159,6 @@
       });
     }
 
-    // Play subtle confirmation beep
     function beep() {
       try {
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -138,7 +169,51 @@
       } catch (e) {}
     }
 
-    // Lookup and render product fields
+    function parseNumericPrice(val) {
+      const num = parseFloat(String(val || "0").replace(/[^0-9.-]+/g, ""));
+      return isNaN(num) ? 0 : num;
+    }
+
+    function updateHistoryUI() {
+      const panel = document.getElementById("historyPanel");
+      const list = document.getElementById("historyList");
+      const totalEl = document.getElementById("runningTotal");
+
+      if (scanHistory.size === 0) {
+        panel.classList.remove("active");
+        return;
+      }
+
+      panel.classList.add("active");
+      list.innerHTML = "";
+      let totalCost = 0;
+      let totalCount = 0;
+
+      // Show most recently scanned items at the top
+      const items = Array.from(scanHistory.values()).reverse();
+      items.forEach(item => {
+        const lineTotal = item.unitPrice * item.qty;
+        totalCost += lineTotal;
+        totalCount += item.qty;
+
+        const li = document.createElement("li");
+        li.className = "history-item";
+        li.innerHTML = `
+          <div><span class="qty-pill">x${item.qty}</span><strong>${item.name}</strong></div>
+          <div style="font-weight:700;color:var(--success);">$${lineTotal.toFixed(2)}</div>
+        `;
+        list.appendChild(li);
+      });
+
+      totalEl.textContent = `$${totalCost.toFixed(2)} (${totalCount} ${totalCount === 1 ? "item" : "items"})`;
+    }
+
+    function clearHistory() {
+      scanHistory.clear();
+      lastScanned = "";
+      updateHistoryUI();
+    }
+
     function lookupCode(code) {
       const clean = String(code || "").trim();
       if (!clean) return;
@@ -160,9 +235,24 @@
       const priceKey = keys.find(k => /price|cost|amount|rate/i.test(k));
       const upcKey = keys.find(k => /upc|barcode|code|sku/i.test(k)) || keys[0];
 
+      const itemName = match[nameKey] || "Unnamed Item";
+      const canonicalCode = match[upcKey] || clean;
+      const numericPrice = priceKey ? parseNumericPrice(match[priceKey]) : 0;
       const priceDisplay = priceKey && match[priceKey]
         ? (String(match[priceKey]).startsWith("$") ? match[priceKey] : `$${match[priceKey]}`)
         : "No Price Listed";
+
+      // Add or increment in running scan history
+      if (scanHistory.has(canonicalCode)) {
+        const existing = scanHistory.get(canonicalCode);
+        existing.qty += 1;
+        // Re-insert so it moves to top of recent list
+        scanHistory.delete(canonicalCode);
+        scanHistory.set(canonicalCode, existing);
+      } else {
+        scanHistory.set(canonicalCode, { name: itemName, unitPrice: numericPrice, qty: 1, code: canonicalCode });
+      }
+      updateHistoryUI();
 
       let extraFieldsHtml = "";
       keys.forEach(k => {
@@ -176,14 +266,13 @@
       });
 
       card.innerHTML = `
-        <div class="upc-badge">BARCODE: ${match[upcKey] || clean}</div>
-        <h2 class="product-title">${match[nameKey] || "Unnamed Item"}</h2>
+        <div class="upc-badge">LAST SCANNED: ${canonicalCode}</div>
+        <h2 class="product-title">${itemName}</h2>
         <div class="price-tag">${priceDisplay}</div>
         ${extraFieldsHtml ? `<div class="fields-grid">${extraFieldsHtml}</div>` : ""}
       `;
     }
 
-    // Start Camera Scanner supporting all standard 1D/2D barcode formats
     function startScanner() {
       const formats = [
         Html5QrcodeSupportedFormats.UPC_A,
@@ -201,19 +290,20 @@
         { facingMode: "environment" },
         {
           fps: 15,
-          qrbox: { width: 280, height: 140 }, // Wide rectangular viewfinder ideal for 1D UPC barcodes
-          experimentalFeatures: { useBarCodeDetectorIfSupported: true } // Uses native OS hardware decoder when available
+          qrbox: { width: 280, height: 140 },
+          experimentalFeatures: { useBarCodeDetectorIfSupported: true }
         },
         (decodedText) => {
           const now = Date.now();
-          if (decodedText === lastScanned && now - lastScanTime < 2000) return;
+          // Allow instant scan if it's a DIFFERENT product; 1.8s cooldown only if holding on the SAME barcode
+          if (decodedText === lastScanned && now - lastScanTime < 1800) return;
           lastScanned = decodedText;
           lastScanTime = now;
           beep();
           document.getElementById("manualUpc").value = decodedText;
           lookupCode(decodedText);
         }
-      ).catch(err => {
+      ).catch(() => {
         document.getElementById("reader").innerHTML =
           `<p style="padding:20px;text-align:center;color:#94a3b8;">Camera permission required (or open via HTTPS link). You can still type barcodes below.</p>`;
       });
