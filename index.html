@@ -4,17 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>High-Accuracy Multi-Item Barcode Scanner</title>
-  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <style>
     :root {
-      --bg: #0f172a;
-      --card: #1e293b;
-      --accent: #38bdf8;
-      --success: #22c55e;
-      --danger: #ef4444;
-      --text: #f8fafc;
-      --muted: #94a3b8;
+      --bg: #0f172a; --card: #1e293b; --accent: #38bdf8;
+      --success: #22c55e; --danger: #ef4444; --text: #f8fafc; --muted: #94a3b8;
     }
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body {
@@ -24,22 +18,45 @@
     .container { width: 100%; max-width: 480px; }
     header { text-align: center; margin-bottom: 12px; }
     header h1 { font-size: 1.35rem; margin: 0 0 6px; }
-    .top-controls {
-      display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap;
-    }
+    .top-controls { display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap; }
     .status-pill {
       display: inline-block; font-size: 0.78rem; padding: 5px 10px;
       border-radius: 999px; background: #334155; color: var(--accent);
     }
-    .torch-btn {
-      font-size: 0.78rem; padding: 5px 12px; border-radius: 999px; border: 1px solid #475569;
-      background: #1e293b; color: var(--text); cursor: pointer; display: none;
+    .ctrl-btn {
+      font-size: 0.78rem; padding: 5px 12px; border-radius: 999px;
+      border: 1px solid #475569; background: #1e293b; color: var(--text); cursor: pointer; display: none;
     }
-    .torch-btn.on { background: #facc15; color: #0f172a; font-weight: 700; border-color: #facc15; }
-    #reader {
-      width: 100%; border-radius: 16px; overflow: hidden;
-      background: #000; border: 2px solid #334155; margin: 12px 0;
+    .ctrl-btn.on { background: #facc15; color: #0f172a; font-weight: 700; border-color: #facc15; }
+    .scanner-wrap {
+      position: relative; width: 100%; height: 260px; border-radius: 16px;
+      overflow: hidden; background: #000; border: 2px solid #334155; margin: 12px 0;
     }
+    #video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .scan-overlay {
+      position: absolute; inset: 0; pointer-events: none;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .scan-box {
+      width: 82%; height: 110px; border: 2px solid rgba(56, 189, 248, 0.85);
+      border-radius: 12px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.42);
+      position: relative; transition: border-color 0.15s;
+    }
+    .scan-box.flash { border-color: var(--success); }
+    .laser-line {
+      position: absolute; left: 8px; right: 8px; top: 50%; height: 2px;
+      background: rgba(239, 68, 68, 0.85); box-shadow: 0 0 8px #ef4444;
+    }
+    .zoom-bar {
+      position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+      display: none; gap: 6px; background: rgba(15, 23, 42, 0.75);
+      padding: 4px 8px; border-radius: 999px;
+    }
+    .zoom-bar button {
+      background: transparent; border: none; color: #cbd5e1; font-size: 0.78rem;
+      font-weight: 700; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    }
+    .zoom-bar button.active { background: var(--accent); color: #0f172a; }
     .manual-bar { display: flex; gap: 8px; margin-bottom: 14px; }
     .manual-bar input {
       flex: 1; padding: 11px; border-radius: 10px; border: 1px solid #334155;
@@ -66,7 +83,6 @@
     .field-label { font-size: 0.7rem; text-transform: uppercase; color: var(--muted); }
     .field-val { font-size: 0.9rem; font-weight: 600; margin-top: 2px; word-break: break-word; }
     .not-found { color: var(--danger); font-weight: 600; text-align: center; }
-
     .history-panel {
       background: var(--card); border-radius: 16px; padding: 16px;
       border: 1px solid #334155; display: none;
@@ -78,8 +94,8 @@
     }
     .total-badge { font-size: 1.1rem; font-weight: 800; color: var(--success); }
     .clear-btn {
-      background: #334155; color: var(--text); border: none; padding: 6px 12px;
-      border-radius: 8px; font-size: 0.8rem; cursor: pointer;
+      background: #334155; color: var(--text); border: none;
+      padding: 6px 12px; border-radius: 8px; font-size: 0.8rem; cursor: pointer;
     }
     .history-list { list-style: none; padding: 0; margin: 0; max-height: 240px; overflow-y: auto; }
     .history-item {
@@ -99,11 +115,23 @@
       <h1>Product Price Scanner</h1>
       <div class="top-controls">
         <div id="dbStatus" class="status-pill">Loading price sheet...</div>
-        <button id="torchBtn" class="torch-btn" onclick="toggleTorch()">🔦 Light: Off</button>
+        <button id="torchBtn" class="ctrl-btn" onclick="toggleTorch()">🔦 Light: Off</button>
       </div>
     </header>
 
-    <div id="reader"></div>
+    <div class="scanner-wrap" id="scannerWrap">
+      <video id="video" playsinline muted autoplay></video>
+      <div class="scan-overlay">
+        <div class="scan-box" id="scanBox">
+          <div class="laser-line"></div>
+        </div>
+      </div>
+      <div class="zoom-bar" id="zoomBar">
+        <button onclick="setZoom(1, this)">1x</button>
+        <button onclick="setZoom(2, this)" class="active">2x</button>
+        <button onclick="setZoom(3, this)">3x</button>
+      </div>
+    </div>
 
     <div class="manual-bar">
       <input type="text" id="manualUpc" placeholder="Or type/paste UPC manually..." inputmode="numeric" />
@@ -124,28 +152,25 @@
     </div>
   </div>
 
-  <script>
-    // ==========================================
-    // PASTE YOUR PUBLISHED GOOGLE SHEET CSV LINK BELOW:
+  <script type="module">
     const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTkGRAGRL0uly7dGmFBYbVWDLrIzUJFS-Ilg_mVS3-VOpdw5qqa1EyPVG83x3vvBgQCNnP1KnO2dDJ8/pub?output=csv";
-    // ==========================================
 
     let productMap = new Map();
     let scanHistory = new Map();
     let lastConfirmedCode = "";
     let lastConfirmedTime = 0;
-
-    // 2-frame consensus buffer to prevent single-frame blur misreads
     let candidateCode = "";
     let candidateCount = 0;
     let candidateTime = 0;
 
-    let html5QrCode = null;
+    let videoTrack = null;
     let torchOn = false;
+    let detector = null;
+    let isDetecting = false;
+    let audioCtx = null;
 
-    // Validate standard UPC-A (12) and EAN-13 (13) check digits to reject blurry misreads
     function isValidCheckDigit(digits) {
-      if (!/^\d+$/.test(digits)) return true; // Non-numeric codes (Code 128/39/QR) skip check digit
+      if (!/^\d+$/.test(digits)) return true;
       if (digits.length !== 12 && digits.length !== 13) return true;
       const arr = digits.split("").map(Number);
       const check = arr.pop();
@@ -155,8 +180,7 @@
       } else {
         arr.forEach((d, i) => sum += d * (i % 2 === 0 ? 1 : 3));
       }
-      const calc = (10 - (sum % 10)) % 10;
-      return calc === check;
+      return ((10 - (sum % 10)) % 10) === check;
     }
 
     function normalizeCode(raw) {
@@ -172,34 +196,34 @@
 
     function loadSheetData() {
       Papa.parse(SHEET_CSV_URL, {
-        download: true,
-        header: true,
-        skipEmptyLines: true,
-        complete: function(results) {
+        download: true, header: true, skipEmptyLines: true,
+        complete: (results) => {
           productMap.clear();
           results.data.forEach(row => {
             const upcKey = Object.keys(row).find(k => /upc|barcode|code|sku/i.test(k)) || Object.keys(row)[0];
             const rawCode = row[upcKey];
-            if (rawCode) {
-              normalizeCode(rawCode).forEach(variant => productMap.set(variant, row));
-            }
+            if (rawCode) normalizeCode(rawCode).forEach(v => productMap.set(v, row));
           });
-          document.getElementById("dbStatus").textContent = `Connected • ${results.data.length} items loaded`;
+          document.getElementById("dbStatus").textContent = `Connected • ${results.data.length} items`;
         },
-        error: function() {
-          document.getElementById("dbStatus").textContent = "Error loading Google Sheet CSV";
-          document.getElementById("dbStatus").style.color = "#ef4444";
+        error: () => {
+          const el = document.getElementById("dbStatus");
+          el.textContent = "Error loading Google Sheet CSV";
+          el.style.color = "#ef4444";
         }
       });
     }
 
     function beep() {
       try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
-        const osc = ctx.createOscillator();
-        osc.type = "sine"; osc.frequency.value = 880;
-        osc.connect(ctx.destination); osc.start();
-        setTimeout(() => osc.stop(), 90);
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        osc.type = "sine";
+        osc.frequency.value = 1046;
+        osc.connect(audioCtx.destination);
+        osc.start();
+        setTimeout(() => osc.stop(), 80);
       } catch (e) {}
     }
 
@@ -212,42 +236,31 @@
       const panel = document.getElementById("historyPanel");
       const list = document.getElementById("historyList");
       const totalEl = document.getElementById("runningTotal");
-
-      if (scanHistory.size === 0) {
-        panel.classList.remove("active");
-        return;
-      }
-
+      if (scanHistory.size === 0) { panel.classList.remove("active"); return; }
       panel.classList.add("active");
       list.innerHTML = "";
-      let totalCost = 0;
-      let totalCount = 0;
-
-      const items = Array.from(scanHistory.values()).reverse();
-      items.forEach(item => {
+      let totalCost = 0, totalCount = 0;
+      Array.from(scanHistory.values()).reverse().forEach(item => {
         const lineTotal = item.unitPrice * item.qty;
         totalCost += lineTotal;
         totalCount += item.qty;
-
         const li = document.createElement("li");
         li.className = "history-item";
         li.innerHTML = `
           <div><span class="qty-pill">x${item.qty}</span><strong>${item.name}</strong></div>
-          <div style="font-weight:700;color:var(--success);">$${lineTotal.toFixed(2)}</div>
-        `;
+          <div style="font-weight:700;color:var(--success);">$${lineTotal.toFixed(2)}</div>`;
         list.appendChild(li);
       });
-
       totalEl.textContent = `$${totalCost.toFixed(2)} (${totalCount} ${totalCount === 1 ? "item" : "items"})`;
     }
 
-    function clearHistory() {
+    window.clearHistory = function() {
       scanHistory.clear();
       lastConfirmedCode = "";
       updateHistoryUI();
-    }
+    };
 
-    function lookupCode(code) {
+    window.lookupCode = function(code) {
       const clean = String(code || "").trim();
       if (!clean) return;
       const card = document.getElementById("resultCard");
@@ -257,7 +270,6 @@
       for (const variant of normalizeCode(clean)) {
         if (productMap.has(variant)) { match = productMap.get(variant); break; }
       }
-
       if (!match) {
         card.innerHTML = `<div class="not-found">No match found for barcode:<br><span class="upc-badge">${clean}</span></div>`;
         return;
@@ -288,11 +300,7 @@
       let extraFieldsHtml = "";
       keys.forEach(k => {
         if (k !== nameKey && k !== priceKey && k !== upcKey && match[k]) {
-          extraFieldsHtml += `
-            <div class="field-box">
-              <div class="field-label">${k}</div>
-              <div class="field-val">${match[k]}</div>
-            </div>`;
+          extraFieldsHtml += `<div class="field-box"><div class="field-label">${k}</div><div class="field-val">${match[k]}</div></div>`;
         }
       });
 
@@ -300,88 +308,123 @@
         <div class="upc-badge">LAST SCANNED: ${canonicalCode}</div>
         <h2 class="product-title">${itemName}</h2>
         <div class="price-tag">${priceDisplay}</div>
-        ${extraFieldsHtml ? `<div class="fields-grid">${extraFieldsHtml}</div>` : ""}
-      `;
-    }
+        ${extraFieldsHtml ? `<div class="fields-grid">${extraFieldsHtml}</div>` : ""}`;
+    };
 
-    async function toggleTorch() {
-      if (!html5QrCode) return;
+    window.toggleTorch = async function() {
+      if (!videoTrack) return;
       try {
         torchOn = !torchOn;
-        await html5QrCode.applyVideoConstraints({ advanced: [{ torch: torchOn }] });
+        await videoTrack.applyConstraints({ advanced: [{ torch: torchOn }] });
         const btn = document.getElementById("torchBtn");
         btn.textContent = torchOn ? "🔦 Light: On" : "🔦 Light: Off";
         btn.classList.toggle("on", torchOn);
       } catch (e) {}
+    };
+
+    window.setZoom = async function(level, btnEl) {
+      if (!videoTrack) return;
+      const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
+      if (!caps.zoom) return;
+      const clamped = Math.min(Math.max(level, caps.zoom.min), caps.zoom.max);
+      try {
+        await videoTrack.applyConstraints({ advanced: [{ zoom: clamped }] });
+        document.querySelectorAll("#zoomBar button").forEach(b => b.classList.remove("active"));
+        if (btnEl) btnEl.classList.add("active");
+      } catch (e) {}
+    };
+
+    async function initDetector() {
+      const formats = ["upc_a", "upc_e", "ean_13", "ean_8", "code_128"];
+      if ("BarcodeDetector" in window) {
+        return new window.BarcodeDetector({ formats });
+      }
+      // Fallback to compiled C++ ZXing-WASM for iOS Safari / Firefox
+      const { BarcodeDetector } = await import("https://cdn.jsdelivr.net/npm/barcode-detector@2/dist/es/ponyfill.min.js");
+      return new BarcodeDetector({ formats });
     }
 
-    function startScanner() {
-      const formats = [
-        Html5QrcodeSupportedFormats.UPC_A,
-        Html5QrcodeSupportedFormats.UPC_E,
-        Html5QrcodeSupportedFormats.EAN_13,
-        Html5QrcodeSupportedFormats.EAN_8,
-        Html5QrcodeSupportedFormats.CODE_128,
-        Html5QrcodeSupportedFormats.CODE_39,
-        Html5QrcodeSupportedFormats.ITF,
-        Html5QrcodeSupportedFormats.QR_CODE
-      ];
+    function handleDetected(rawValue) {
+      const clean = rawValue.trim();
+      const now = Date.now();
+      if (!isValidCheckDigit(clean)) return;
 
-      html5QrCode = new Html5Qrcode("reader", { formatsToSupport: formats, verbose: false });
-      html5QrCode.start(
-        { facingMode: "environment" },
-        {
-          fps: 12,
-          qrbox: { width: 290, height: 130 },
-          videoConstraints: {
-            facingMode: "environment",
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-            focusMode: "continuous"
+      // 2-frame consensus (at 30-60fps this takes ~40ms, preventing false reads)
+      if (clean === candidateCode && (now - candidateTime) < 400) {
+        candidateCount += 1;
+      } else {
+        candidateCode = clean;
+        candidateCount = 1;
+      }
+      candidateTime = now;
+      if (candidateCount < 2) return;
+
+      if (clean === lastConfirmedCode && (now - lastConfirmedTime) < 1600) return;
+      lastConfirmedCode = clean;
+      lastConfirmedTime = now;
+      candidateCount = 0;
+
+      const box = document.getElementById("scanBox");
+      box.classList.add("flash");
+      setTimeout(() => box.classList.remove("flash"), 200);
+
+      if (navigator.vibrate) navigator.vibrate(40);
+      beep();
+      document.getElementById("manualUpc").value = clean;
+      window.lookupCode(clean);
+    }
+
+    async function startScanner() {
+      const video = document.getElementById("video");
+      try {
+        detector = await initDetector();
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
           },
-          experimentalFeatures: { useBarCodeDetectorIfSupported: true }
-        },
-        (decodedText) => {
-          const clean = decodedText.trim();
-          const now = Date.now();
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
 
-          // 1. Reject mathematically corrupt UPC-A/EAN-13 reads
-          if (!isValidCheckDigit(clean)) return;
+        videoTrack = stream.getVideoTracks()[0];
+        const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
 
-          // 2. Require 2 identical consecutive reads within 600ms before accepting
-          if (clean === candidateCode && (now - candidateTime) < 600) {
-            candidateCount += 1;
-          } else {
-            candidateCode = clean;
-            candidateCount = 1;
-          }
-          candidateTime = now;
-
-          if (candidateCount < 2) return;
-
-          // 3. Prevent duplicate triggers while holding over the same item
-          if (clean === lastConfirmedCode && (now - lastConfirmedTime) < 1800) return;
-
-          lastConfirmedCode = clean;
-          lastConfirmedTime = now;
-          candidateCount = 0;
-
-          beep();
-          document.getElementById("manualUpc").value = clean;
-          lookupCode(clean);
+        // Enable continuous autofocus if supported
+        if (caps.focusMode && caps.focusMode.includes("continuous")) {
+          videoTrack.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
         }
-      ).then(() => {
-        // Show flashlight toggle if supported by phone camera
-        try {
-          const caps = html5QrCode.getRunningTrackCameraCapabilities();
-          if (caps && caps.torchFeature && caps.torchFeature().isSupported()) {
-            document.getElementById("torchBtn").style.display = "inline-block";
+        // Enable flashlight button if supported
+        if (caps.torch) {
+          document.getElementById("torchBtn").style.display = "inline-block";
+        }
+        // Enable zoom bar & default to 2x for small UPCs
+        if (caps.zoom && caps.zoom.max >= 2) {
+          document.getElementById("zoomBar").style.display = "flex";
+          const defaultZoom = Math.min(2, caps.zoom.max);
+          videoTrack.applyConstraints({ advanced: [{ zoom: defaultZoom }] }).catch(() => {});
+        }
+
+        const scanLoop = async () => {
+          if (video.readyState === video.HAVE_ENOUGH_DATA && !isDetecting) {
+            isDetecting = true;
+            try {
+              const barcodes = await detector.detect(video);
+              if (barcodes.length > 0 && barcodes[0].rawValue) {
+                handleDetected(barcodes[0].rawValue);
+              }
+            } catch (e) {}
+            isDetecting = false;
           }
-        } catch (e) {}
-      }).catch(() => {
-        document.getElementById("reader").innerHTML =
-          `<p style="padding:20px;text-align:center;color:#94a3b8;">Camera permission required (or open via HTTPS link). You can still type barcodes below.</p>`;
-      });
+          requestAnimationFrame(scanLoop);
+        };
+        requestAnimationFrame(scanLoop);
+      } catch (err) {
+        document.getElementById("scannerWrap").innerHTML =
+          `<p style="padding:20px;text-align:center;color:#94a3b8;">Camera permission required (must be opened via HTTPS). You can still type barcodes below.</p>`;
+      }
     }
 
     loadSheetData();
