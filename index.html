@@ -84,4 +84,278 @@
     .field-val { font-size: 0.9rem; font-weight: 600; margin-top: 2px; word-break: break-word; }
     .not-found { color: var(--danger); font-weight: 600; text-align: center; }
     .history-panel {
-      background: var(--card); border-radius:
+      background: var(--card); border-radius: 16px; padding: 14px;
+      border: 1px solid #334155;
+    }
+    .history-header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 10px; font-size: 0.9rem; font-weight: 700;
+    }
+    .clear-btn {
+      background: transparent; border: 1px solid #475569; color: var(--muted);
+      font-size: 0.75rem; padding: 4px 10px; border-radius: 8px; cursor: pointer;
+    }
+    .history-list { display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow-y: auto; }
+    .history-item {
+      display: flex; justify-content: space-between; align-items: center;
+      background: #0f172a; padding: 10px 12px; border-radius: 10px; cursor: pointer;
+    }
+    .history-item-title { font-size: 0.9rem; font-weight: 600; }
+    .history-item-upc { font-size: 0.72rem; color: var(--muted); font-family: monospace; }
+    .history-item-price { font-size: 1rem; font-weight: 700; color: var(--success); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Barcode Price Scanner</h1>
+      <div class="top-controls">
+        <span id="statusPill" class="status-pill">Loading sheet...</span>
+        <button id="torchBtn" class="ctrl-btn">Flash</button>
+        <button id="startBtn" class="ctrl-btn" style="display:inline-block;">Start Camera</button>
+      </div>
+    </header>
+
+    <div class="scanner-wrap">
+      <video id="video" playsinline muted autoplay></video>
+      <div class="scan-overlay">
+        <div id="scanBox" class="scan-box">
+          <div class="laser-line"></div>
+        </div>
+      </div>
+      <div id="zoomBar" class="zoom-bar"></div>
+    </div>
+
+    <div class="manual-bar">
+      <input id="manualInput" type="text" inputmode="numeric" placeholder="Enter UPC manually..." />
+      <button id="manualBtn">Search</button>
+    </div>
+
+    <div id="resultCard" class="result-card"></div>
+
+    <div class="history-panel">
+      <div class="history-header">
+        <span>Scan History (<span id="historyCount">0</span>)</span>
+        <button id="clearHistoryBtn" class="clear-btn">Clear</button>
+      </div>
+      <div id="historyList" class="history-list"></div>
+    </div>
+  </div>
+
+  <script>
+    // Google Sheet "Publish to web -> CSV" linkinizi buraya yapistirin:
+    const SHEET_CSV_URL = "BURAYA_GOOGLE_SHEET_CSV_LINKINI_YAPISTIRIN";
+
+    const video = document.getElementById("video");
+    const statusPill = document.getElementById("statusPill");
+    const torchBtn = document.getElementById("torchBtn");
+    const startBtn = document.getElementById("startBtn");
+    const scanBox = document.getElementById("scanBox");
+    const zoomBar = document.getElementById("zoomBar");
+    const manualInput = document.getElementById("manualInput");
+    const manualBtn = document.getElementById("manualBtn");
+    const resultCard = document.getElementById("resultCard");
+    const historyList = document.getElementById("historyList");
+    const historyCount = document.getElementById("historyCount");
+    const clearHistoryBtn = document.getElementById("clearHistoryBtn");
+
+    let productsMap = new Map();
+    let historyItems = [];
+    let stream = null;
+    let videoTrack = null;
+    let torchOn = false;
+    let scanning = false;
+    let lastCode = "";
+    let lastScanTime = 0;
+
+    function normalizeUPC(code) {
+      return String(code || "").replace(/\D/g, "").replace(/^0+/, "");
+    }
+
+    function beep() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = 1200;
+        gain.gain.value = 0.12;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        setTimeout(() => { osc.stop(); ctx.close(); }, 110);
+      } catch (e) {}
+    }
+
+    function loadSheet() {
+      if (!SHEET_CSV_URL || SHEET_CSV_URL.includes("BURAYA_")) {
+        statusPill.textContent = "Sheet URL missing";
+        return;
+      }
+      Papa.parse(SHEET_CSV_URL, {
+        download: true,
+        header: true,
+        skipEmptyLines: true,
+        complete: (res) => {
+          productsMap.clear();
+          res.data.forEach((row) => {
+            const upcKey = Object.keys(row).find(k => /upc|barcode|ean|code/i.test(k));
+            if (upcKey && row[upcKey]) {
+              const norm = normalizeUPC(row[upcKey]);
+              if (norm) productsMap.set(norm, row);
+            }
+          });
+          statusPill.textContent = `Ready (${productsMap.size} items)`;
+        },
+        error: () => {
+          statusPill.textContent = "Sheet load error";
+        }
+      });
+    }
+
+    function renderResult(rawCode) {
+      const norm = normalizeUPC(rawCode);
+      const item = productsMap.get(norm);
+      resultCard.classList.add("active");
+
+      if (!item) {
+        resultCard.innerHTML = `<div class="not-found">Not found: ${rawCode}</div>`;
+        return;
+      }
+
+      const keys = Object.keys(item);
+      const titleKey = keys.find(k => /name|title|product|item|desc/i.test(k)) || keys[0];
+      const priceKey = keys.find(k => /price|cost|amount/i.test(k));
+      const title = item[titleKey] || "Unnamed Product";
+      const price = priceKey ? item[priceKey] : "";
+
+      const extraFields = keys
+        .filter(k => k !== titleKey && k !== priceKey && item[k])
+        .map(k => `<div class="field-box"><div class="field-label">${k}</div><div class="field-val">${item[k]}</div></div>`)
+        .join("");
+
+      resultCard.innerHTML = `
+        <div class="upc-badge">UPC: ${rawCode}</div>
+        <h2 class="product-title">${title}</h2>
+        ${price ? `<div class="price-tag">${price}</div>` : ""}
+        ${extraFields ? `<div class="fields-grid">${extraFields}</div>` : ""}
+      `;
+
+      historyItems.unshift({ code: rawCode, title, price });
+      if (historyItems.length > 50) historyItems.pop();
+      renderHistory();
+    }
+
+    function renderHistory() {
+      historyCount.textContent = historyItems.length;
+      historyList.innerHTML = historyItems.map(h => `
+        <div class="history-item" onclick="renderResult('${h.code}')">
+          <div>
+            <div class="history-item-title">${h.title}</div>
+            <div class="history-item-upc">${h.code}</div>
+          </div>
+          <div class="history-item-price">${h.price || ""}</div>
+        </div>
+      `).join("");
+    }
+
+    async function startCamera() {
+      try {
+        if (stream) stream.getTracks().forEach(t => t.stop());
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            focusMode: { ideal: "continuous" }
+          }
+        });
+        video.srcObject = stream;
+        await video.play();
+        videoTrack = stream.getVideoTracks()[0];
+        startBtn.style.display = "none";
+        setupCameraControls();
+        startScanning();
+      } catch (err) {
+        statusPill.textContent = "Camera error: " + err.message;
+      }
+    }
+
+    function setupCameraControls() {
+      const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
+      if (caps.torch) {
+        torchBtn.style.display = "inline-block";
+        torchBtn.onclick = async () => {
+          torchOn = !torchOn;
+          await videoTrack.applyConstraints({ advanced: [{ torch: torchOn }] });
+          torchBtn.classList.toggle("on", torchOn);
+        };
+      }
+      if (caps.zoom) {
+        zoomBar.style.display = "flex";
+        zoomBar.innerHTML = "";
+        const levels = [1, 2, 3].filter(z => z >= caps.zoom.min && z <= caps.zoom.max);
+        levels.forEach((z, idx) => {
+          const btn = document.createElement("button");
+          btn.textContent = z + "x";
+          if (idx === 0) btn.classList.add("active");
+          btn.onclick = async () => {
+            await videoTrack.applyConstraints({ advanced: [{ zoom: z }] });
+            zoomBar.querySelectorAll("button").forEach(b => b.classList.remove("active"));
+            btn.classList.add("active");
+          };
+          zoomBar.appendChild(btn);
+        });
+      }
+    }
+
+    async function startScanning() {
+      if (!("BarcodeDetector" in window)) {
+        statusPill.textContent = "Use Chrome on Android";
+        return;
+      }
+      const detector = new BarcodeDetector({
+        formats: ["upc_a", "upc_e", "ean_13", "ean_8", "code_128"]
+      });
+      scanning = true;
+
+      async function loop() {
+        if (!scanning) return;
+        if (video.readyState === video.HAVE_ENOUGH_DATA) {
+          try {
+            const barcodes = await detector.detect(video);
+            if (barcodes.length > 0) {
+              const code = barcodes[0].rawValue;
+              const now = Date.now();
+              if (code !== lastCode || now - lastScanTime > 2000) {
+                lastCode = code;
+                lastScanTime = now;
+                beep();
+                scanBox.classList.add("flash");
+                setTimeout(() => scanBox.classList.remove("flash"), 250);
+                renderResult(code);
+              }
+            }
+          } catch (e) {}
+        }
+        requestAnimationFrame(loop);
+      }
+      loop();
+    }
+
+    startBtn.addEventListener("click", startCamera);
+    manualBtn.addEventListener("click", () => {
+      if (manualInput.value.trim()) renderResult(manualInput.value.trim());
+    });
+    manualInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && manualInput.value.trim()) renderResult(manualInput.value.trim());
+    });
+    clearHistoryBtn.addEventListener("click", () => {
+      historyItems = [];
+      renderHistory();
+    });
+
+    loadSheet();
+  </script>
+</body>
+</html>
