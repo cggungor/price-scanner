@@ -259,30 +259,60 @@
       `).join("");
     }
 
-    async function startCamera() {
+async function startCamera() {
       try {
         if (stream) stream.getTracks().forEach(t => t.stop());
         stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: "environment" },
             width: { ideal: 1920 },
-            height: { ideal: 1080 },
-            focusMode: { ideal: "continuous" }
+            height: { ideal: 1080 }
           }
         });
         video.srcObject = stream;
         await video.play();
         videoTrack = stream.getVideoTracks()[0];
         startBtn.style.display = "none";
-        setupCameraControls();
+        await setupCameraControls();
         startScanning();
       } catch (err) {
         statusPill.textContent = "Camera error: " + err.message;
       }
     }
 
-    function setupCameraControls() {
+    async function triggerFocus() {
+      if (!videoTrack) return;
       const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
+      if (!caps.focusMode) return;
+      try {
+        if (caps.focusMode.includes("single-shot")) {
+          await videoTrack.applyConstraints({ advanced: [{ focusMode: "single-shot" }] });
+        }
+        if (caps.focusMode.includes("continuous")) {
+          setTimeout(() => {
+            videoTrack.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+          }, 300);
+        }
+      } catch (e) {}
+    }
+
+    async function setupCameraControls() {
+      const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
+
+      // Force continuous autofocus after stream starts
+      if (caps.focusMode && caps.focusMode.includes("continuous")) {
+        try {
+          await videoTrack.applyConstraints({ advanced: [{ focusMode: "continuous" }] });
+        } catch (e) {}
+      }
+
+      // Tap anywhere on the video to force a refocus
+      video.onclick = () => {
+        scanBox.classList.add("flash");
+        setTimeout(() => scanBox.classList.remove("flash"), 150);
+        triggerFocus();
+      };
+
       if (caps.torch) {
         torchBtn.style.display = "inline-block";
         torchBtn.onclick = async () => {
@@ -291,23 +321,35 @@
           torchBtn.classList.toggle("on", torchOn);
         };
       }
+
       if (caps.zoom) {
         zoomBar.style.display = "flex";
         zoomBar.innerHTML = "";
         const levels = [1, 2, 3].filter(z => z >= caps.zoom.min && z <= caps.zoom.max);
-        levels.forEach((z, idx) => {
+        // Default to 2x if supported so you can hold the phone further back in focus range
+        const defaultZoom = levels.includes(2) ? 2 : levels[0];
+
+        levels.forEach((z) => {
           const btn = document.createElement("button");
           btn.textContent = z + "x";
-          if (idx === 0) btn.classList.add("active");
+          if (z === defaultZoom) btn.classList.add("active");
           btn.onclick = async () => {
             await videoTrack.applyConstraints({ advanced: [{ zoom: z }] });
             zoomBar.querySelectorAll("button").forEach(b => b.classList.remove("active"));
             btn.classList.add("active");
+            triggerFocus();
           };
           zoomBar.appendChild(btn);
         });
+
+        if (defaultZoom) {
+          try {
+            await videoTrack.applyConstraints({ advanced: [{ zoom: defaultZoom }] });
+          } catch (e) {}
+        }
       }
     }
+    
 
 async function startScanning() {
       if (!("BarcodeDetector" in window)) {
