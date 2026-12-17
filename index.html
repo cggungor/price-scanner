@@ -350,48 +350,39 @@ async function startCamera() {
       }
     }
     
-
 async function startScanning() {
       if (!("BarcodeDetector" in window)) {
         statusPill.textContent = "Use Chrome on Android";
         return;
       }
       const detector = new BarcodeDetector({
-        formats: ["upc_a", "upc_e", "ean_13", "ean_8"]
+        formats: ["upc_a", "upc_e", "ean_13", "ean_8", "code_128"]
       });
       scanning = true;
 
       let candidateCode = "";
       let candidateHits = 0;
+      let candidateTime = 0;
 
       async function loop() {
         if (!scanning) return;
         if (video.readyState === video.HAVE_ENOUGH_DATA) {
           try {
             const barcodes = await detector.detect(video);
-            // Sadece ortadaki tarama kutusuna yakin barkodlari kabul et
-            const vw = video.videoWidth;
-            const vh = video.videoHeight;
-            const match = barcodes.find(b => {
-              const box = b.boundingBox;
-              if (!box) return true;
-              const cx = box.x + box.width / 2;
-              const cy = box.y + box.height / 2;
-              return cx > vw * 0.1 && cx < vw * 0.9 && cy > vh * 0.25 && cy < vh * 0.75;
-            });
+            if (barcodes.length > 0) {
+              const code = barcodes[0].rawValue;
+              const now = Date.now();
 
-            if (match) {
-              const code = match.rawValue;
-              if (code === candidateCode) {
+              if (code === candidateCode && now - candidateTime < 700) {
                 candidateHits++;
               } else {
                 candidateCode = code;
                 candidateHits = 1;
               }
+              candidateTime = now;
 
-              // Ayni barkod art arda 3 kez dogrulaninca kabul et
-              if (candidateHits >= 3) {
-                const now = Date.now();
+              // Confirm after 2 matching reads within 700ms (tolerates screen flicker)
+              if (candidateHits >= 2) {
                 if (code !== lastCode || now - lastScanTime > 2000) {
                   lastCode = code;
                   lastScanTime = now;
@@ -402,16 +393,15 @@ async function startScanning() {
                   renderResult(code);
                 }
               }
-            } else {
-              candidateHits = 0;
             }
           } catch (e) {}
         }
         requestAnimationFrame(loop);
       }
       loop();
-    
     }
+
+    
 
     startBtn.addEventListener("click", startCamera);
     manualBtn.addEventListener("click", () => {
