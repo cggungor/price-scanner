@@ -112,6 +112,9 @@
       <div class="top-controls">
         <span id="statusPill" class="status-pill">Loading sheet...</span>
         <button id="torchBtn" class="ctrl-btn">Flash</button>
+        <button id="torchBtn" class="ctrl-btn">Flash</button>
+        <button id="lensBtn" class="ctrl-btn">Lens 1</button>
+        <button id="startBtn" class="ctrl-btn" style="display:inline-block;">Start Camera</button>
         <button id="startBtn" class="ctrl-btn" style="display:inline-block;">Start Camera</button>
       </div>
     </header>
@@ -174,6 +177,9 @@
 
     function beep() {
       try {
+        const lensBtn = document.getElementById("lensBtn");
+        let rearCameras = [];
+        let currentCamIdx = 0;
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -259,47 +265,44 @@
       `).join("");
     }
 
-async function startCamera() {
+async function startCamera(deviceId = null) {
       try {
         if (stream) stream.getTracks().forEach(t => t.stop());
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: "environment" },
-            width: { ideal: 2560 },
-            height: { ideal: 1440 }
-          }
-        });
+
+        const videoConstraints = deviceId
+          ? { deviceId: { exact: deviceId }, width: { ideal: 2560 }, height: { ideal: 1440 } }
+          : { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1440 } };
+
+        stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints });
         video.srcObject = stream;
         await video.play();
+
         videoTrack = stream.getVideoTracks()[0];
         startBtn.style.display = "none";
+
+        // Discover all rear lenses once camera permission is granted
+        if (rearCameras.length === 0) {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          rearCameras = devices.filter(
+            d => d.kind === "videoinput" && !/front|user/i.test(d.label)
+          );
+          if (rearCameras.length > 1) {
+            lensBtn.style.display = "inline-block";
+            lensBtn.textContent = `Lens 1/${rearCameras.length}`;
+            lensBtn.onclick = () => {
+              currentCamIdx = (currentCamIdx + 1) % rearCameras.length;
+              lensBtn.textContent = `Lens ${currentCamIdx + 1}/${rearCameras.length}`;
+              startCamera(rearCameras[currentCamIdx].deviceId);
+            };
+          }
+        }
+
         await setupCameraControls();
-        startScanning();
+        if (!scanning) startScanning();
       } catch (err) {
         statusPill.textContent = "Camera error: " + err.message;
       }
     }
-
-let macroOn = false;
-
-async function triggerFocus() {
-  if (!videoTrack || macroOn) return;
-  const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
-  if (!caps.focusMode) return;
-  try {
-    if (caps.focusMode.includes("single-shot")) {
-      await videoTrack.applyConstraints({ advanced: [{ focusMode: "single-shot" }] });
-    }
-    if (caps.focusMode.includes("continuous")) {
-      // Wait 1.5s so autofocus actually finishes locking
-      setTimeout(() => {
-        if (!macroOn) {
-          videoTrack.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
-        }
-      }, 1500);
-    }
-  } catch (e) {}
-}
 
 async function setupCameraControls() {
   const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
@@ -434,8 +437,7 @@ async function startScanning() {
     }
 
     
-
-    startBtn.addEventListener("click", startCamera);
+    startBtn.addEventListener("click", () => startCamera());
     manualBtn.addEventListener("click", () => {
       if (manualInput.value.trim()) renderResult(manualInput.value.trim());
     });
